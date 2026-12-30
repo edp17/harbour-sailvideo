@@ -541,6 +541,8 @@ void LocalFileStreamServer::handleNewConnection()
 
         connect(socket, SIGNAL(readyRead()),
                 this, SLOT(readClientRequest()));
+        connect(socket, SIGNAL(error(QAbstractSocket::SocketError)),
+                this, SLOT(handleClientError(QAbstractSocket::SocketError)));
         connect(socket, SIGNAL(bytesWritten(qint64)),
                 this, SLOT(pumpClientData()));
         connect(socket, SIGNAL(disconnected()),
@@ -575,6 +577,23 @@ void LocalFileStreamServer::readClientRequest()
     handleRequest(socket, request.left(headerEnd + 4));
 }
 
+
+void LocalFileStreamServer::handleClientError(QAbstractSocket::SocketError error)
+{
+    QTcpSocket *socket = qobject_cast<QTcpSocket *>(sender());
+    if (!socket) return;
+
+    Transfer *transfer = m_transfers.value(socket, nullptr);
+    qWarning() << "SailVideo Cast bridge: client socket error"
+               << int(error)
+               << socket->errorString()
+               << "peer" << socket->peerAddress().toString()
+               << "queuedToSocket" << socket->bytesToWrite()
+               << "transferId" << (transfer ? transfer->id : 0)
+               << "smbRequest" << (transfer ? transfer->smbRequestId : 0)
+               << "remaining" << (transfer ? transfer->remaining : 0);
+}
+
 void LocalFileStreamServer::pumpClientData()
 {
     pumpClientData(qobject_cast<QTcpSocket *>(sender()));
@@ -600,6 +619,10 @@ void LocalFileStreamServer::pumpClientData(QTcpSocket *socket)
         if (transfer->smbAckPending
                 && (socket->state() == QAbstractSocket::UnconnectedState
                     || socket->bytesToWrite() < MaxBufferedBytes)) {
+            qInfo() << "SailVideo SMB bridge: backpressure released"
+                    << "request" << transfer->smbRequestId
+                    << "queuedToSocket" << socket->bytesToWrite()
+                    << "remaining" << transfer->remaining;
             transfer->smbAckPending = false;
             acknowledgeSmbTransfer(transfer);
         }
@@ -1466,6 +1489,10 @@ void LocalFileStreamServer::handleSmbChunkReady(quint64 requestId,
         acknowledgeSmbTransfer(transfer);
     } else {
         transfer->smbAckPending = true;
+        qInfo() << "SailVideo SMB bridge: backpressure engaged"
+                << "request" << transfer->smbRequestId
+                << "queuedToSocket" << socket->bytesToWrite()
+                << "remaining" << transfer->remaining;
     }
 }
 
@@ -1601,6 +1628,15 @@ void LocalFileStreamServer::closeTransfer(QTcpSocket *socket)
     if (!transfer) {
         return;
     }
+
+    qInfo() << "SailVideo Cast bridge: transfer close"
+            << "id" << transfer->id
+            << "smbRequest" << transfer->smbRequestId
+            << "offset" << transfer->nextOffset
+            << "remaining" << transfer->remaining
+            << "ackPending" << transfer->smbAckPending
+            << "queuedToSocket" << (socket ? socket->bytesToWrite() : -1)
+            << "socketState" << (socket ? int(socket->state()) : -1);
 
     if (transfer->growing) {
         const auto entryIt = m_entries.constFind(transfer->token);

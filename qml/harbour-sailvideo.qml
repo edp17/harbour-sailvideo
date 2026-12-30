@@ -513,7 +513,46 @@ ApplicationWindow {
                 || valueEndsWithIgnoreCase(cleanUrl, ".mp4")
     }
 
+    function isWebmVideo(title, mediaUrl) {
+        var cleanUrl = cleanedValue(mediaUrl)
+        var query = cleanUrl.indexOf("?")
+        if (query >= 0) cleanUrl = cleanUrl.substring(0, query)
+        var fragment = cleanUrl.indexOf("#")
+        if (fragment >= 0) cleanUrl = cleanUrl.substring(0, fragment)
+
+        return valueEndsWithIgnoreCase(title, ".webm")
+                || valueEndsWithIgnoreCase(cleanUrl, ".webm")
+    }
+
+    function currentVideoCodecName() {
+        try {
+            var md = mediaPlayer.metaData
+            if (!md || md.videoCodec === undefined || md.videoCodec === null) {
+                return ""
+            }
+            return cleanedValue(String(md.videoCodec)).toLowerCase()
+        } catch (ignoredCodecMetadataError) {
+            return ""
+        }
+    }
+
     function currentVideoNeedsCastCompatibilityTranscode() {
+        var codec = currentVideoCodecName()
+
+        if (codec.indexOf("vp9") >= 0 || codec.indexOf("vp09") >= 0) {
+            console.log("SailVideo Cast compatibility: VP9 detected ("
+                        + codec
+                        + "); preparing VP8/Vorbis WebM fallback")
+            return true
+        }
+
+        if (codec.length === 0
+                && isWebmVideo(currentMediaTitle, currentMediaUrl)) {
+            console.log("SailVideo Cast compatibility: WebM video codec is not known yet; "
+                        + "using conservative VP8/Vorbis WebM fallback")
+            return true
+        }
+
         if (!isMp4Video(currentMediaTitle, currentMediaUrl)) {
             return false
         }
@@ -3004,48 +3043,63 @@ ApplicationWindow {
             currentSmbSize = 0
         }
 
-        resetAviLocalSeek()
-        if (remoteQueueSwitch) {
-            // The receiver owns playback during a remote queue change. Avoid
-            // explicitly stopping and clearing the local QtMultimedia source:
-            // assigning the new source already performs one orderly teardown.
-            // This also keeps the new item's metadata available for Cast
-            // compatibility checks without sending repeated STOPPING commands
-            // through gst-droid/MediaCodec.
-            playerSuspended = true
-            pendingResumeSeek = false
-            pendingResumeAttempts = 0
-            resumeSeekTimer.stop()
-            console.log("SailVideo Cast queue: single suspended local source swap")
-            mediaPlayer.source = currentPlaybackUrl
-        } else {
-            mediaPlayer.stop()
-            resetPlaybackAdjustmentsForNewVideo()
-            mediaPlayer.source = ""
-            mediaPlayer.source = currentPlaybackUrl
+        // Do not preroll a normal playback source before PlayerPage has
+        // attached its VideoOutput. Explicit play() loads the source instead.
+        // Keep autoload enabled for receiver-owned metadata-only source swaps.
+        var restoreAutoLoad = !remoteQueueSwitch && mediaPlayer.autoLoad
+        if (restoreAutoLoad) {
+            mediaPlayer.autoLoad = false
+            console.log("SailVideo playback: deferring media load until explicit play")
         }
+        try {
+            resetAviLocalSeek()
+            if (remoteQueueSwitch) {
+                // The receiver owns playback during a remote queue change. Avoid
+                // explicitly stopping and clearing the local QtMultimedia source:
+                // assigning the new source already performs one orderly teardown.
+                // This also keeps the new item's metadata available for Cast
+                // compatibility checks without sending repeated STOPPING commands
+                // through gst-droid/MediaCodec.
+                playerSuspended = true
+                pendingResumeSeek = false
+                pendingResumeAttempts = 0
+                resumeSeekTimer.stop()
+                console.log("SailVideo Cast queue: single suspended local source swap")
+                mediaPlayer.source = currentPlaybackUrl
+            } else {
+                mediaPlayer.stop()
+                resetPlaybackAdjustmentsForNewVideo()
+                mediaPlayer.source = ""
+                mediaPlayer.source = currentPlaybackUrl
+            }
 
-        playbackHistory.addOrUpdate(currentMediaUrl,
-                                    currentMediaTitle,
-                                    0,
-                                    resume)
+            playbackHistory.addOrUpdate(currentMediaUrl,
+                                        currentMediaTitle,
+                                        0,
+                                        resume)
 
-        if (!keepCastControlPageDuringQueueSwitch
-                && (!pageStack.currentPage
-                    || pageStack.currentPage.objectName !== "playerPage")) {
-            pageStack.push(Qt.resolvedUrl("pages/PlayerPage.qml"))
-        }
+            if (!keepCastControlPageDuringQueueSwitch
+                    && (!pageStack.currentPage
+                        || pageStack.currentPage.objectName !== "playerPage")) {
+                pageStack.push(Qt.resolvedUrl("pages/PlayerPage.qml"))
+            }
 
-        if (!remoteQueueSwitch) {
-            mediaPlayer.play()
-        } else {
-            playerSuspended = true
-            pendingResumeSeek = false
-            pendingResumeAttempts = 0
-        }
+            if (!remoteQueueSwitch) {
+                mediaPlayer.play()
+            } else {
+                playerSuspended = true
+                pendingResumeSeek = false
+                pendingResumeAttempts = 0
+            }
 
-        if (pendingResumeSeek) {
-            resumeSeekTimer.restart()
+            if (pendingResumeSeek) {
+                resumeSeekTimer.restart()
+            }
+        } finally {
+            // Also restore the previous setting if opening the player page fails.
+            if (restoreAutoLoad) {
+                mediaPlayer.autoLoad = true
+            }
         }
     }
 

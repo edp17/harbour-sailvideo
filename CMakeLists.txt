@@ -71,6 +71,8 @@ add_executable(harbour-sailvideo
     src/cast/castmanager.h
     src/cast/castmediapreparer.cpp
     src/cast/castmediapreparer.h
+    src/diagnostics/diagnosticlogger.cpp
+    src/diagnostics/diagnosticlogger.h
     src/media/playbackhistorymodel.cpp
     src/media/playbackhistorymodel.h
     src/media/localvideomodel.cpp

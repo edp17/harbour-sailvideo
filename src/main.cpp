@@ -14,9 +14,6 @@
  * General Public License for more details.
  */
 
-#include <atomic>
-#include <cstdio>
-
 #include <QByteArray>
 #include <QDebug>
 #include <QFileInfo>
@@ -33,6 +30,7 @@
 #include "cast/castdevicemodel.h"
 #include "cast/castmanager.h"
 #include "cast/castmediapreparer.h"
+#include "diagnostics/diagnosticlogger.h"
 #include "media/playbackhistorymodel.h"
 #include "media/localvideomodel.h"
 #include "media/localvideocategorymodel.h"
@@ -47,31 +45,6 @@
 #include "stream/urldownloadcache.h"
 
 namespace {
-
-std::atomic_bool g_diagnosticsEnabled {false};
-QtMessageHandler g_previousMessageHandler = nullptr;
-
-void sailVideoMessageHandler(QtMsgType type,
-                             const QMessageLogContext &context,
-                             const QString &message)
-{
-    if (!g_diagnosticsEnabled.load(std::memory_order_relaxed)
-            && type != QtCriticalMsg
-            && type != QtFatalMsg) {
-        return;
-    }
-
-    if (g_previousMessageHandler) {
-        g_previousMessageHandler(type, context, message);
-        return;
-    }
-
-    const QByteArray formatted =
-            qFormatLogMessage(type, context, message).toLocal8Bit();
-    std::fputs(formatted.constData(), stderr);
-    std::fputc('\n', stderr);
-    std::fflush(stderr);
-}
 
 QUrl commandLineMediaUrl(const QStringList &arguments)
 {
@@ -99,14 +72,18 @@ int main(int argc, char *argv[])
 {
     QScopedPointer<QGuiApplication> app(SailfishApp::application(argc, argv));
 
-    // Default to a quiet console until persisted settings have been loaded.
-    // Critical/fatal Qt messages are always kept visible.
-    g_previousMessageHandler = qInstallMessageHandler(sailVideoMessageHandler);
-
     // Route QtMultimedia through Sailfish's normal media-volume policy.
     // Keep this after application() for Sailjail/icon-launch compatibility,
     // but before createView()/QML creates MediaPlayer.
     qputenv("PULSE_PROP_media.role", QByteArray("x-maemo"));
+
+    // Enable upstream buffering for URI playback. Without it, playbin3 can
+    // stall before discovering both streams of some MP4 containers.
+    // Preserve any additional numeric playback flags supplied by the device.
+    constexpr int gstPlayFlagBuffering = 0x100;
+    const int existingPlaybinFlags = qgetenv("QT_GSTREAMER_PLAYBIN_FLAGS").toInt();
+    qputenv("QT_GSTREAMER_PLAYBIN_FLAGS",
+            QByteArray::number(existingPlaybinFlags | gstPlayFlagBuffering));
 
     qmlRegisterType<NetworkDiscoveryModel>("SailVideo", 1, 0, "NetworkDiscoveryModel");
     qmlRegisterType<LocalVideoFolderModel>("SailVideo", 1, 0, "LocalVideoFolderModel");
@@ -114,25 +91,27 @@ int main(int argc, char *argv[])
     app->setOrganizationName(QStringLiteral("org.edp17"));
     app->setOrganizationDomain(QStringLiteral("edp17.org"));
     app->setApplicationName(QStringLiteral("SailVideo"));
+    app->setApplicationVersion(QStringLiteral("1.1.0.18-diagnostics-r1"));
 
     NasSourceModel nasSources;
+    AppSettings appSettings(nasSources.storageDirectory());
+    DiagnosticLogger diagnosticLogger(nasSources.storageDirectory());
+    diagnosticLogger.setConsoleEnabled(appSettings.diagnosticsEnabled());
+    diagnosticLogger.install();
+
+    QObject::connect(&appSettings, &AppSettings::diagnosticsEnabledChanged,
+                     app.data(), [&appSettings, &diagnosticLogger]() {
+        const bool enabled = appSettings.diagnosticsEnabled();
+        diagnosticLogger.setConsoleEnabled(enabled);
+        qInfo() << "SailVideo: console diagnostics"
+                << (enabled ? "enabled" : "disabled");
+    });
+
     NetworkSourceModel networkSources(nasSources.storageDirectory());
     NetworkDiscoveryModel networkDiscovery;
     PlaybackHistoryModel playbackHistory(nasSources.storageDirectory());
     LocalVideoModel localVideos;
     LocalVideoCategoryModel localVideoCategories(&localVideos);
-    AppSettings appSettings(nasSources.storageDirectory());
-    g_diagnosticsEnabled.store(appSettings.diagnosticsEnabled(),
-                               std::memory_order_relaxed);
-    QObject::connect(&appSettings, &AppSettings::diagnosticsEnabledChanged,
-                     app.data(), [&appSettings]() {
-        const bool enabled = appSettings.diagnosticsEnabled();
-        g_diagnosticsEnabled.store(enabled, std::memory_order_relaxed);
-        if (enabled) {
-            qInfo() << "SailVideo: console diagnostics enabled";
-        }
-    });
-
     CastDeviceModel castDeviceModel(nasSources.storageDirectory());
     CastManager castManager;
     CastMediaPreparer castMediaPreparer(nasSources.storageDirectory());
@@ -163,6 +142,9 @@ int main(int argc, char *argv[])
     view->rootContext()->setContextProperty(
         QStringLiteral("appSettings"),
         &appSettings);
+    view->rootContext()->setContextProperty(
+        QStringLiteral("diagnosticLogger"),
+        &diagnosticLogger);
     view->rootContext()->setContextProperty(
         QStringLiteral("networkSources"),
         &networkSources);
@@ -197,6 +179,8 @@ int main(int argc, char *argv[])
         QStringLiteral("castMediaPreparer"),
         &castMediaPreparer);
 
+    qInfo() << "SailVideo: persistent diagnostics active at"
+            << diagnosticLogger.logPath();
     qInfo() << "SailVideo: URL download cache helper exposed";
     qInfo() << "SailVideo: URL sources saved to" << networkSources.storagePath();
     qInfo() << "SailVideo: Chromecast sender support enabled";

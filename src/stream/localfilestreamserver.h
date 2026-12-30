@@ -7,6 +7,7 @@
 #ifndef LOCALFILESTREAMSERVER_H
 #define LOCALFILESTREAMSERVER_H
 
+#include <QAbstractSocket>
 #include <QByteArray>
 #include <QHash>
 #include <QHostAddress>
@@ -88,6 +89,7 @@ signals:
 private slots:
     void handleNewConnection();
     void readClientRequest();
+    void handleClientError(QAbstractSocket::SocketError error);
     void pumpClientData();
     void pumpGrowingTransfers();
     void cleanupClient();

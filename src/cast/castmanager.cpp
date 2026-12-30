@@ -1465,7 +1465,13 @@ void CastManager::setRejoining(bool value)
 void CastManager::setPlayerState(const QString &state)
 {
     if (m_playerState == state) return;
+    const QString previousState = m_playerState;
     m_playerState = state;
+    qInfo() << "SailVideo Cast: player state"
+            << previousState << "->" << state
+            << "positionMs" << m_position
+            << "durationMs" << m_duration
+            << "controlQueuedBytes" << m_socket.bytesToWrite();
     const bool nowPlaying = state == QStringLiteral("PLAYING");
     if (m_playing != nowPlaying) {
         m_playing = nowPlaying;

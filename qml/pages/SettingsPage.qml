@@ -24,6 +24,8 @@ Page {
 
     allowedOrientations: Orientation.All
 
+    property string diagnosticsMessage: ""
+
     RemorsePopup {
         id: remorsePopup
     }
@@ -220,11 +222,60 @@ Page {
                 text: qsTr("Diagnostics")
             }
 
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                text: qsTr("A bounded diagnostic log is collected automatically, including Cast, HTTP Range and SMB events. The latest three files are retained (up to 2 MiB each). SMB passwords are never deliberately logged and password-like fields are redacted by the log sink.")
+                color: Theme.secondaryColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                text: qsTr("Active log: %1").arg(diagnosticLogger.logPath)
+                color: Theme.secondaryColor
+                font.pixelSize: Theme.fontSizeTiny
+                wrapMode: Text.WrapAnywhere
+            }
+
             TextSwitch {
                 text: qsTr("Console diagnostics")
-                description: qsTr("Write detailed SailVideo diagnostics to the console. Enable this when collecting a troubleshooting log.")
+                description: qsTr("Also mirror diagnostics to the console. The persistent file is collected automatically regardless of this switch.")
                 checked: appSettings.diagnosticsEnabled
                 onClicked: appSettings.diagnosticsEnabled = checked
+            }
+
+            Button {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Export diagnostic log")
+                onClicked: {
+                    var path = diagnosticLogger.exportToDownloads()
+                    diagnosticsMessage = path && path.length > 0
+                            ? qsTr("Saved to %1").arg(path)
+                            : diagnosticLogger.lastError
+                }
+            }
+
+            Button {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Clear diagnostic log")
+                onClicked: remorsePopup.execute(qsTr("Clearing diagnostic log"), function() {
+                    diagnosticsMessage = diagnosticLogger.clear()
+                            ? qsTr("Diagnostic log cleared")
+                            : diagnosticLogger.lastError
+                })
+            }
+
+            Label {
+                visible: diagnosticsMessage.length > 0
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * Theme.horizontalPageMargin
+                text: diagnosticsMessage
+                color: Theme.highlightColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+                wrapMode: Text.WrapAnywhere
             }
 
             SectionHeader {
